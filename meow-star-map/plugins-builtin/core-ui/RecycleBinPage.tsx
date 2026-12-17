@@ -1,5 +1,6 @@
+// @core-change: 回收站使用独立的网格定位详情动画，避免匹配到画廊中的同名项目。
 import { useBriefNotice, Feedback, MotionPresence } from './motion'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MediaFileDto } from '@shared/contracts/domains/media'
 import { formatDateTime } from '@shared/media/format'
 import { useShellStatus } from '@shared/plugin-ui/contexts'
@@ -27,6 +28,7 @@ function selectedIdsOf(files: MediaFileDto[], selected: Set<number>): number[] {
 }
 
 export function RecycleBinPage() {
+  const gridRef = useRef<HTMLDivElement>(null)
   const [section, setSection] = useState<TrashSection>('user')
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [detailId, setDetailId] = useState<number | null>(null)
@@ -45,6 +47,11 @@ export function RecycleBinPage() {
     trashOrigin: section
   })
   const actions = useMediaActions()
+  // @core-change: 刷新保留当前网格。变更分区后立即隔离旧记录，等待新分区数据再开放操作。
+  const currentSection = media.files[0]?.deleteOrigin === 'root' ? 'root' : 'user'
+  const matchesSection = !media.files.length || currentSection === section
+  const hasRows = matchesSection && media.files.length > 0
+  const unavailable = media.loading || !matchesSection
   const [restored, announceRestore] = useBriefNotice()
 
   useEffect(() => {
@@ -122,7 +129,7 @@ export function RecycleBinPage() {
         />
         <Button
           variant="outline"
-          disabled={selectionIds.length === 0 || actions.busy}
+          disabled={unavailable || selectionIds.length === 0 || actions.busy}
           onClick={() => void handleRestore()}
         >
           <IconUndo size={14} />
@@ -130,7 +137,7 @@ export function RecycleBinPage() {
         </Button>
         <Button
           variant="outline"
-          disabled={selectionIds.length === 0 || actions.busy}
+          disabled={unavailable || selectionIds.length === 0 || actions.busy}
           onClick={() => setPendingConfirm('selection')}
           className="hover:text-danger"
         >
@@ -140,7 +147,7 @@ export function RecycleBinPage() {
         {section === 'user' && (
           <Button
             variant="outline"
-            disabled={media.total === 0 || actions.busy}
+            disabled={unavailable || media.total === 0 || actions.busy}
             onClick={() => setPendingConfirm('empty')}
             className="hover:text-danger"
           >
@@ -149,7 +156,7 @@ export function RecycleBinPage() {
         )}
         <Button
           variant="ghost"
-          disabled={selectionIds.length === 0}
+          disabled={unavailable || selectionIds.length === 0}
           onClick={() => setSelected(new Set(media.files.map((file) => file.id)))}
         >
           全选本页
@@ -158,10 +165,13 @@ export function RecycleBinPage() {
           variant="ghost"
           square
           title="刷新"
-          onClick={media.reload}
+          aria-busy={media.loading}
+          aria-disabled={media.loading}
+          onClick={media.loading ? undefined : media.reload}
           className="ml-auto"
         >
-          <IconRefresh size={16} />
+          <IconRefresh size={16} data-msm-motion="feedback"
+            className={media.loading ? 'text-accent-deep [html[data-motion-feedback=full]_&]:animate-spin' : ''} />
         </Button>
       </div>
 
@@ -181,15 +191,15 @@ export function RecycleBinPage() {
         </div>
       )}
 
-      <div className="min-h-0 flex-1">
-        {media.loading ? (
-          <div role="status" aria-label="正在读取回收站" className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3">
+      <div ref={gridRef} aria-busy={media.loading} inert={media.loading && hasRows} className="min-h-0 flex-1">
+        {!hasRows && unavailable && !media.error ? (
+          <div role="status" aria-label="正在读取回收站" data-msm-motion="feedback" className="msm-skeleton grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3">
             {Array.from({ length: 8 }, (_, index) => (
-              <div key={index} className="aspect-square animate-pulse rounded-md bg-hover-strong" />
+              <div key={index} className="aspect-square rounded-md bg-hover-strong" />
             ))}
           </div>
-        ) : media.files.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-ink-3">
+        ) : !matchesSection ? null : media.files.length === 0 ? (
+          <div role="status" className="msm-empty flex h-full flex-col items-center justify-center gap-2 text-ink-3">
             <IconTrash size={36} />
             <p className="text-sm">
               {section === 'user' ? '回收站是空的' : '没有因移除导入源而隐藏的媒体'}
@@ -251,6 +261,7 @@ export function RecycleBinPage() {
         {detailFile && (
           <DetailOverlay
             file={detailFile}
+            gallery={gridRef}
             hasPrev={detailIndex > 0}
             hasNext={detailIndex < media.files.length - 1}
             onPrev={() => {

@@ -1,6 +1,12 @@
+// @core-change: 区分危险按钮反馈，让开关滑块在按下和回弹时保持命中区域稳定。
 import { IconCheck } from '@shared/plugin-ui/icons'
 import {
   forwardRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type TextareaHTMLAttributes
@@ -36,7 +42,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANT: Record<NonNullable<ButtonProps['variant']>, string> = {
-  primary: 'bg-accent text-white hover:opacity-90',
+  primary: 'msm-accent-fill',
   tonal:
     'bg-[var(--bg-tertiary)] text-ink-2 hover:bg-[var(--hover-bg-strong)] hover:text-ink',
   ghost: 'text-ink-2 hover:bg-hover hover:text-ink',
@@ -61,6 +67,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   return (
     <button
       aria-pressed={selected}
+      data-variant={variant}
       data-msm-motion="controls"
       {...rest}
       ref={ref}
@@ -76,42 +83,86 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   )
 })
 
+type SwitchSize = 'sm' | 'md' | 'lg'
+
 export interface SwitchProps {
   checked: boolean
   onChange?(checked: boolean): void
   disabled?: boolean
   className?: string
+  size?: SwitchSize
   'aria-label'?: string
 }
 
-/** 胶囊开关的弹性滑动只在完整动效下启用。 */
+function normalizeSwitchSize(size: SwitchSize | undefined): SwitchSize {
+  return size === 'sm' || size === 'lg' ? size : 'md'
+}
+
+/** 果冻开关：位移走弹簧过渡，胶囊拉伸由 data-jelly-dir 关键帧单独重触。 */
 export function Switch({
   checked,
   onChange,
   disabled = false,
   className = '',
+  size = 'md',
   ...rest
 }: SwitchProps) {
   const animate = useMotionSettings().level('controls') === 'full'
+  const isChecked = checked === true
+  const [jellyDir, setJellyDir] = useState<'on' | 'off' | null>(null)
+  const previousChecked = useRef(isChecked)
+  const jellyRunning = useRef(false)
+  const knobRef = useRef<HTMLSpanElement>(null)
+
+  const finishJelly = useCallback((): void => {
+    jellyRunning.current = false
+    setJellyDir(null)
+  }, [])
+
+  useEffect(() => {
+    const knob = knobRef.current
+    if (!knob) return
+    knob.addEventListener('animationcancel', finishJelly)
+    return () => knob.removeEventListener('animationcancel', finishJelly)
+  }, [finishJelly])
+
+  useLayoutEffect(() => {
+    const changed = previousChecked.current !== isChecked
+    previousChecked.current = isChecked
+    if (!animate || disabled) {
+      jellyRunning.current = false
+      setJellyDir(null)
+      return
+    }
+    if (changed) {
+      if (jellyRunning.current) return
+      jellyRunning.current = true
+      setJellyDir(isChecked ? 'on' : 'off')
+    }
+  }, [animate, disabled, isChecked])
+
   return (
     <button
       {...rest}
       type="button"
       role="switch"
       data-msm-motion="controls"
-      aria-checked={checked}
+      data-msm-jelly-switch=""
+      data-size={normalizeSwitchSize(size)}
+      data-jelly-dir={animate ? jellyDir ?? undefined : undefined}
+      aria-checked={isChecked}
       disabled={disabled}
-      onClick={() => onChange?.(!checked)}
-      className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50 ${
-        checked ? 'bg-accent' : 'bg-[var(--hover-bg-strong)]'
-      } ${className}`}
+      onClick={() => {
+        if (!disabled) onChange?.(!isChecked)
+      }}
+      className={`msm-jelly-switch disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
     >
       <span
+        ref={knobRef}
+        aria-hidden="true"
         data-msm-motion="controls"
-        className={`absolute left-0.5 h-5 w-5 rounded-full bg-white shadow-[var(--shadow-xs)] ${
-          checked ? 'translate-x-4' : 'translate-x-0'
-        }`}
-        style={{ transition: animate ? 'transform var(--msm-switch) var(--msm-spring)' : 'none' }}
+        data-msm-jelly-knob=""
+        onAnimationEnd={finishJelly}
       />
     </button>
   )
@@ -147,7 +198,7 @@ export function Checkbox({
       }}
       className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] border transition-colors duration-200 ${
         checked
-          ? 'border-transparent bg-accent text-white'
+          ? 'msm-accent-fill border-transparent'
           : 'border-[var(--border-strong)] bg-transparent text-transparent hover:border-accent'
       } ${disabled ? 'cursor-not-allowed opacity-40' : ''} ${className}`}
     >

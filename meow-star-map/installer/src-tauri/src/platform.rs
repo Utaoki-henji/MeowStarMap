@@ -56,9 +56,13 @@ pub(crate) use process::{
     wait_for_successful_start,
 };
 #[cfg(test)]
+pub(crate) use registry::display_icon_value;
+#[cfg(test)]
 pub(crate) use registry::verify_registry_write;
 #[cfg(test)]
-pub(crate) use shortcuts::{create_shortcut, create_shortcut_script};
+pub(crate) use shortcuts::{
+    create_shortcut, create_shortcut_script, read_shortcut_properties_script,
+};
 #[cfg(test)]
 pub(crate) use state::{begin_install, is_commit_point, mark_commit_point, reset_cancel};
 #[cfg(test)]

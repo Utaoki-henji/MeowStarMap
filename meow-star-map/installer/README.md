@@ -13,7 +13,8 @@
 - 快捷方式（桌面/开始菜单）、HKCU 卸载项、版本登记；
 - 兼容旧客户端更新契约：`--updated` / `--force-run` / `/S`（静默）/ `/D=<dir>`；载荷可由单文件内嵌、同级 `payload.zip` 或 `MEOW_INSTALLER_PAYLOAD` 提供；
 - 更新元数据 `latest.yml` 由主仓库 `scripts/generate-update-feed.ts` 生成（随安装包上传）；
-- 卸载向导：进度条 + 日志，可选移除安装时导入的根证书、是否一并删除用户配置与图库数据库（默认保留）。
+- 卸载向导：进度条 + 日志，可选移除安装时导入的根证书、是否一并删除用户配置与图库数据库（默认保留）；
+- 安装失败诊断上报（编译期配置端点，默认关闭于 dev / 冒烟）：失败时上报 `stage/message/installDir/lastLog`，`installDir` 可能包含 Windows 用户名、不做脱敏；启动安装器前设置 `MSM_TELEMETRY_DISABLED=1` 可关闭全部上报（`MSM_SMOKE=1` 同理）。
 
 ## 2. 目录结构
 
@@ -53,10 +54,11 @@ installer/
 
 ### 3.3 安装登记
 
-- HKCU `Software\Microsoft\Windows\CurrentVersion\Uninstall\{GUID}`（与 NSIS 字段兼容：DisplayName/DisplayVersion/InstallLocation/UninstallString/DisplayIcon/Publisher）；
-- 卸载器 `Uninstall.exe`（安装时截取安装器 PE 本体）；`UninstallString` 指向安装目录内副本，卸载时先复制到临时目录并等待原进程退出，再清理自身；临时副本退出（成功、取消、关窗）时由后台脚本自删除。
+- HKCU `Software\Microsoft\Windows\CurrentVersion\Uninstall\{GUID}`（与 NSIS 字段兼容：DisplayName/DisplayVersion/InstallLocation/UninstallString/DisplayIcon/Publisher）；`DisplayIcon` 指向 `"<安装目录>\喵星图.exe",0`；
+- 卸载器 `Uninstall.exe`（安装时截取安装器 PE 本体，沿用同一嵌入图标）；`UninstallString` 指向安装目录内副本，卸载时先复制到临时目录并等待原进程退出，再清理自身；临时副本退出（成功、取消、关窗）时由后台脚本自删除。
 - 卸载向导：确认页展示安装目录/版本与两个选项（移除根证书、删除用户数据），执行页实时显示进度与日志且不提供取消；完成后列出执行记录与警告。
-- 快捷方式：桌面 + 开始菜单（lnk 名称「喵星图」）。
+- 快捷方式：桌面 + 开始菜单（lnk 名称「喵星图」）；显式写 `IconLocation="<exe>,0"`、`System.AppUserModel.ID=com.qianlu.meow-star-map` 并通知 Shell 刷新图标缓存。
+- 安装器图标唯一来源为主仓库 `resources/icons/icon-master.png`，由 `npm run icons:build` 生成 `src-tauri/icons/*` 与 `public/favicon.ico`；不要手改生成物。
 
 ## 4. 开发前置
 
@@ -77,12 +79,13 @@ cd meow-star-map
 npm run dist:win
 npm run build:installer
 npm run build:installer:payload
+npm run icons:build        # 修改 resources/icons/icon-master.png 后重建全端图标
 
 # 单独开发安装器
 cd installer
 npm install
-npm run dev
-npm run build        # tauri build --no-bundle（产出独立 exe，不内嵌 payload）
+npm run dev                # predev 自动执行 icons:check
+npm run build              # tauri build --no-bundle（prebuild 先校验图标，产出独立 exe 不内嵌 payload）
 ```
 
 `tauri dev` 会自动执行 `dev:web`（Vite 1420），`tauri build` 会先执行 `build:web`；完整脚本说明见 [`docs/DEVELOPMENT.md`](../../docs/DEVELOPMENT.md) 的「脚本与 Vite 命令」。
@@ -93,7 +96,7 @@ npm run build        # tauri build --no-bundle（产出独立 exe，不内嵌 pa
 - [x] 工具链（Rust 1.96.1 / Windows SDK 10.0.26100）；MSVC C++ 构建工具为本机待补齐项
 - [x] 向导 UI 本机启动截图验证（欢迎页/侧边栏步骤）
 - [x] `detect_state` 读取旧安装（注册表/install-manifest）
-- [x] 载荷 sha256/size 校验（`payload.zip.json` 清单；运行期允许缺清单并告警，正式发布由 `verify:release` 强制清单完整）
+- [x] 载荷 sha256/size 校验（`payload.zip.json` 清单；正式发布由 `verify:release` 强制清单完整；兼容模式下运行期允许缺清单或缺 `size`，此时跳过对应校验，安装日志仍写“载荷 sha256/大小校验通过”仅表示流程结束，不能据此判断两项都执行过）
 - [x] 子进程统一 CREATE_NO_WINDOW，安装过程不闪 cmd/控制台窗口
 - [x] 安装目录内生成 `Uninstall.exe`（截取安装器 PE 本体，约 10MB），UninstallString 指向它；卸载时先复制到临时目录避免自删失败
 - [x] 关闭按钮走 `close_installer`/app.exit(0)；启动应用成功后约 800ms 自动关闭安装器
